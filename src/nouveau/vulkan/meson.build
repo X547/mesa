@@ -17,6 +17,18 @@ dep_paste = dependency(
   required: true,
 )
 
+nvrm_files = files(
+  'nvkmd/nvrm/nvkmd_nvrm.h',
+  'nvkmd/nvrm/nvkmd_nvrm_ctx.c',
+  'nvkmd/nvrm/nvkmd_nvrm_dev.c',
+  'nvkmd/nvrm/nvkmd_nvrm_mem.c',
+  'nvkmd/nvrm/nvkmd_nvrm_pdev.c',
+  'nvkmd/nvrm/nvkmd_nvrm_va.c',
+  'nvkmd/nvrm/nvkmd_nvrm_sync.c',
+  'nvkmd/nvrm/nvRmApi.c',
+  'nvkmd/nvrm/nvRmSemSurf.c',
+)
+
 nvk_files = files(
   'nvk_acceleration_structure.c',
   'nvk_buffer.c',
@@ -98,16 +110,11 @@ nvk_files = files(
 # 'nvkmd/nouveau/nvkmd_nouveau_mem.c',
 # 'nvkmd/nouveau/nvkmd_nouveau_pdev.c',
 # 'nvkmd/nouveau/nvkmd_nouveau_va.c',
-  'nvkmd/nvrm/nvkmd_nvrm.h',
-  'nvkmd/nvrm/nvkmd_nvrm_ctx.c',
-  'nvkmd/nvrm/nvkmd_nvrm_dev.c',
-  'nvkmd/nvrm/nvkmd_nvrm_mem.c',
-  'nvkmd/nvrm/nvkmd_nvrm_pdev.c',
-  'nvkmd/nvrm/nvkmd_nvrm_va.c',
-  'nvkmd/nvrm/nvkmd_nvrm_sync.c',
   'nvkmd/nvkmd.c',
   'nvkmd/nvkmd.h',
 )
+
+nvk_files += nvrm_files
 
 nvkcl_files = files(
   'cl/nvk_query.cl',
@@ -272,7 +279,7 @@ nvk_rust_h = custom_target(
   depfile : 'nvk_rust.h.d',
 )
 
-nvk_flags = []
+nvk_flags = ['-DNVTYPES_USE_STDINT=1']
 
 nvk_build_id = get_option('nvk-build-id')
 if nvk_build_id != ''
@@ -294,7 +301,14 @@ libnvk = static_library(
     nvkcl,
     sha1_h,
   ],
-  include_directories : [nvk_include_directories, inc_nouveau_winsys],
+  include_directories : [
+    nvk_include_directories,
+    inc_nouveau_winsys,
+    'nvkmd/nvrm/open-gpu-kernel-modules/src/nvidia/arch/nvalloc/common/inc',
+    'nvkmd/nvrm/open-gpu-kernel-modules/src/nvidia/arch/nvalloc/unix/include',
+    'nvkmd/nvrm/open-gpu-kernel-modules/src/common/sdk/nvidia/inc',
+    'nvkmd/nvrm/open-gpu-kernel-modules/src/nvidia/inc/kernel',
+  ],
   dependencies : nvk_deps,
   link_with : [libnvk_rs],
   c_args : [no_override_init_args, nvk_flags],
