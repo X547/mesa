@@ -101,7 +101,7 @@ nvkmd_nvrm_alloc_tiled_mem(struct nvkmd_dev *_dev,
       flags &= ~(NVKMD_MEM_LOCAL | NVKMD_MEM_VRAM);
       flags |= NVKMD_MEM_GART;
    }
-   if (flags & NVKMD_MEM_CAN_MAP) {
+   if (0 && (flags & NVKMD_MEM_CAN_MAP)) { // DISABLED: allow VRAM for mappable memory
       flags &= ~(NVKMD_MEM_LOCAL | NVKMD_MEM_VRAM);
       flags |= NVKMD_MEM_GART;
    }
