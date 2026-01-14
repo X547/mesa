@@ -30,8 +30,17 @@
 #include "vk_physical_device.h"
 #include "wsi_common_entrypoints.h"
 #include "wsi_common_private.h"
+#include <stdio.h>
 
 #include "drm-uapi/drm_fourcc.h"
+
+#ifdef __HAIKU__
+__attribute__((weak)) void zink_kopper_display_to_haiku(VkSurfaceKHR surface,
+                                         void* pixels,
+                                         uint32_t width,
+                                         uint32_t height,
+                                         uint32_t stride);
+#endif
 
 struct wsi_headless {
    struct wsi_interface base;
@@ -241,6 +250,9 @@ struct wsi_headless_image {
 
 struct wsi_headless_swapchain {
    struct wsi_swapchain base;
+   VkSurfaceKHR surface;
+   uint32_t width;
+   uint32_t height;
    struct wsi_headless_image images[0];
 };
 VK_DEFINE_NONDISP_HANDLE_CASTS(wsi_headless_swapchain, base.base, VkSwapchainKHR,
@@ -296,6 +308,7 @@ wsi_headless_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
    }
 }
 
+
 static VkResult
 wsi_headless_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
                                      uint32_t image_index,
@@ -308,6 +321,19 @@ wsi_headless_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
    assert(image_index < chain->base.image_count);
 
    chain->images[image_index].busy_on_host = false;
+   fprintf(stderr, "WSI: queue_present called, cpu_map=%p, callback=%p\n", (void*)chain->images[image_index].base.cpu_map, (void*)zink_kopper_display_to_haiku);
+
+#ifdef __HAIKU__
+   /* Copy pixels to Haiku BBitmap via callback */
+   if (chain->images[image_index].base.cpu_map && zink_kopper_display_to_haiku) {
+      uint32_t stride = chain->width * 4; /* BGRA */
+      zink_kopper_display_to_haiku(chain->surface, 
+                                   chain->images[image_index].base.cpu_map,
+                                   chain->width, 
+                                   chain->height, 
+                                   stride);
+   }
+#endif
 
    return VK_SUCCESS;
 }
@@ -339,6 +365,7 @@ wsi_headless_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
                                       const VkAllocationCallbacks* pAllocator,
                                       struct wsi_swapchain **swapchain_out)
 {
+   fprintf(stderr, "WSI: wsi_headless_surface_create_swapchain called\n");
    struct wsi_headless_swapchain *chain;
    VkResult result;
 
@@ -377,6 +404,17 @@ wsi_headless_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
          mods[i] = mod_props[i].drmFormatModifier;
    }
 
+#ifdef __HAIKU__
+   /* On Haiku, use CPU images since we don't have libdrm */
+   struct wsi_cpu_image_params cpu_params = {
+      .base.image_type = WSI_IMAGE_TYPE_CPU,
+      .alloc_shm = NULL,
+   };
+   result = wsi_swapchain_init(wsi_device, &chain->base, device,
+                               pCreateInfo, &cpu_params.base, pAllocator);
+   STACK_ARRAY_FINISH(mods);
+   STACK_ARRAY_FINISH(mod_props);
+#else
    struct wsi_drm_image_params drm_params = {
       .base.image_type = WSI_IMAGE_TYPE_DRM,
       .same_gpu = true,
@@ -390,12 +428,16 @@ wsi_headless_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
 
    STACK_ARRAY_FINISH(mods);
    STACK_ARRAY_FINISH(mod_props);
+#endif
 
    if (result != VK_SUCCESS) {
       vk_free(pAllocator, chain);
       return result;
    }
 
+   chain->surface = pCreateInfo->surface;
+   chain->width = pCreateInfo->imageExtent.width;
+   chain->height = pCreateInfo->imageExtent.height;
    chain->base.destroy = wsi_headless_swapchain_destroy;
    chain->base.get_wsi_image = wsi_headless_swapchain_get_wsi_image;
    chain->base.acquire_next_image = wsi_headless_swapchain_acquire_next_image;
