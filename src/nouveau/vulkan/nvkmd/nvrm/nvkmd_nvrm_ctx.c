@@ -207,12 +207,14 @@ nvrm_channel_finish(struct nvkmd_nvrm_dev *dev, struct nvkmd_nvrm_channel *chan)
       nvkmd_mem_unref(chan->notifier);
 }
 
-/* Allocate and schedule a bare GPFIFO channel: the memories, context DMA,
- * channel, work-submit token and OS wake event, ready for host SEM methods.
- * Engine subchannel objects (if any) are the caller's responsibility. */
+/* Allocate and schedule a bare GPFIFO channel on the runlist of `engineType`
+ * (NV2080_ENGINE_TYPE_*): the memories, context DMA, channel, work-submit
+ * token and OS wake event, ready for host SEM methods. Engine subchannel
+ * objects (if any) are the caller's responsibility. */
 static VkResult
 nvrm_channel_init(struct nvkmd_nvrm_dev *dev,
                   struct vk_object_base *log_obj,
+                  NvU32 engineType,
                   struct nvkmd_nvrm_channel *chan)
 {
    struct nvkmd_nvrm_pdev *pdev = nvkmd_nvrm_pdev(dev->base.pdev);
@@ -247,7 +249,6 @@ nvrm_channel_init(struct nvkmd_nvrm_dev *dev,
 	};
    NV_CHECK(nvRmApiAlloc(&rm, pdev->hDevice, &chan->hCtxDma, NV01_CONTEXT_DMA, &ctxDmaParams));
 
-   NvU32 engineType = NV2080_ENGINE_TYPE_GRAPHICS;
 	NV_CHANNEL_ALLOC_PARAMS createChannelParams = {
 		.hObjectError  = chan->hCtxDma,
 		.gpFifoOffset  = chan->gpFifo->va->addr,
@@ -389,7 +390,22 @@ nvkmd_nvrm_create_exec_ctx(struct nvkmd_dev *_dev,
 {
    struct nvkmd_nvrm_dev *dev = nvkmd_nvrm_dev(_dev);
    struct nvkmd_nvrm_pdev *pdev = nvkmd_nvrm_pdev(dev->base.pdev);
+   const struct nv_device_info *info = &pdev->base.dev_info;
    VkResult vkRes;
+
+   /* NVDEC has its own runlist, so a video context is a separate channel that
+    * carries only the decoder object; it can't be combined with the GR-side
+    * engines. */
+   const bool vdec = engines & NVKMD_ENGINE_VDEC;
+   if (vdec && (engines & ~NVKMD_ENGINE_VDEC)) {
+      return vk_errorf(log_obj, VK_ERROR_INITIALIZATION_FAILED,
+                       "NVKMD_ENGINE_VDEC can't share a channel with other "
+                       "engines (engines = 0x%x)", engines);
+   }
+   if (vdec && info->cls_vdec == 0) {
+      return vk_errorf(log_obj, VK_ERROR_INITIALIZATION_FAILED,
+                       "No supported NVDEC class on this GPU");
+   }
 
    struct NvRmApi rm;
    nvkmd_nvrm_dev_api_ctl(pdev, &rm);
@@ -401,13 +417,24 @@ nvkmd_nvrm_create_exec_ctx(struct nvkmd_dev *_dev,
    ctx->base.ops = &nvkmd_nvrm_exec_ctx_ops;
    ctx->base.dev = &dev->base;
 
-   VK_CHECK(nvrm_channel_init(dev, log_obj, &ctx->chan));
+   if (vdec) {
+      VK_CHECK(nvrm_channel_init(dev, log_obj, NV2080_ENGINE_TYPE_NVDEC0, &ctx->chan));
 
-   NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hCopy, pdev->base.dev_info.cls_copy, NULL));
-   NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hEng2d, pdev->base.dev_info.cls_eng2d, NULL));
-   NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hEng3d, pdev->base.dev_info.cls_eng3d, NULL));
-   NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hM2mf, pdev->base.dev_info.cls_m2mf, NULL));
-   NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hCompute, pdev->base.dev_info.cls_compute, NULL));
+      NV_BSP_ALLOCATION_PARAMETERS bspParams = {
+         .size = sizeof(bspParams),
+         .prohibitMultipleInstances = NV_FALSE,
+         .engineInstance = 0,
+      };
+      NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hVdec, info->cls_vdec, &bspParams));
+   } else {
+      VK_CHECK(nvrm_channel_init(dev, log_obj, NV2080_ENGINE_TYPE_GRAPHICS, &ctx->chan));
+
+      NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hCopy, info->cls_copy, NULL));
+      NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hEng2d, info->cls_eng2d, NULL));
+      NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hEng3d, info->cls_eng3d, NULL));
+      NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hM2mf, info->cls_m2mf, NULL));
+      NV_CHECK(nvRmApiAlloc(&rm, ctx->chan.hChannel, &ctx->subchannels.hCompute, info->cls_compute, NULL));
+   }
 
    *ctx_out = &ctx->base;
    return VK_SUCCESS;
@@ -436,6 +463,8 @@ nvkmd_nvrm_exec_ctx_destroy(struct nvkmd_ctx *_ctx)
       nvRmApiFree(&rm, ctx->subchannels.hM2mf);
    if (ctx->subchannels.hCompute != 0)
       nvRmApiFree(&rm, ctx->subchannels.hCompute);
+   if (ctx->subchannels.hVdec != 0)
+      nvRmApiFree(&rm, ctx->subchannels.hVdec);
 
    nvrm_channel_finish(dev, &ctx->chan);
 
@@ -575,7 +604,7 @@ nvkmd_nvrm_create_bind_ctx(struct nvkmd_dev *_dev,
    util_dynarray_init(&ctx->signals, NULL);
    util_dynarray_init(&ctx->ops, NULL);
 
-   VK_CHECK(nvrm_channel_init(dev, log_obj, &ctx->chan));
+   VK_CHECK(nvrm_channel_init(dev, log_obj, NV2080_ENGINE_TYPE_GRAPHICS, &ctx->chan));
 
    /* The mapper and the channel rendezvous through this semsurf. 64-bit
     * semaphores are assumed (Turing+), so the channel's 64-bit SEM methods

@@ -187,6 +187,7 @@ struct nvkmd_nvrm_exec_ctx {
 	   NvHandle hEng3d;
 	   NvHandle hM2mf;
 	   NvHandle hCompute;
+	   NvHandle hVdec;
    } subchannels;
 };
 

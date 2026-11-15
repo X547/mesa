@@ -92,6 +92,15 @@
 #include "class/clcdc0.h"
 #include "class/clcec0.h"
 
+// VIDEO_DECODER
+#include "class/clc4b0.h"
+#include "class/clc6b0.h"
+#include "class/clc7b0.h"
+#include "class/clc9b0.h"
+#include "class/clb8b0.h"
+#include "class/clcdb0.h"
+#include "class/clcfb0.h"
+
 // USERMODE
 #include "class/clc361.h"
 #include "class/clc461.h"
@@ -180,6 +189,16 @@ static uint32_t sSubchannelComputeClasses[] = {
 	MAXWELL_COMPUTE_A,
 	KEPLER_COMPUTE_B,
 	KEPLER_COMPUTE_A,
+};
+
+static uint32_t sSubchannelVdecClasses[] = {
+	NVCFB0_VIDEO_DECODER,
+	NVCDB0_VIDEO_DECODER,
+	NVB8B0_VIDEO_DECODER,
+	NVC9B0_VIDEO_DECODER,
+	NVC7B0_VIDEO_DECODER,
+	NVC6B0_VIDEO_DECODER,
+	NVC4B0_VIDEO_DECODER,
 };
 
 static uint32_t sUsermodeClasses[] = {
@@ -421,12 +440,16 @@ nvkmd_nvrm_create_pdev(struct vk_object_base *log_obj,
     .cls_eng3d   = nvkmd_nvrm_pdev_find_supported_class(pdev, ARRAY_SIZE(sSubchannelEng3dClasses), sSubchannelEng3dClasses),
     .cls_m2mf    = nvkmd_nvrm_pdev_find_supported_class(pdev, ARRAY_SIZE(sSubchannelM2mfClasses), sSubchannelM2mfClasses),
     .cls_compute = nvkmd_nvrm_pdev_find_supported_class(pdev, ARRAY_SIZE(sSubchannelComputeClasses), sSubchannelComputeClasses),
+    .cls_vdec    = nvkmd_nvrm_pdev_find_supported_class(pdev, ARRAY_SIZE(sSubchannelVdecClasses), sSubchannelVdecClasses),
     .vram_size_B = vramSize,
     .bar_size_B  = bar1Size,
     .nc_atom_size_B = util_cache_granularity()
    };
 
    nvkmd_nvrm_init_shared_mem_sizes(&pdev->base.dev_info);
+
+   /* Video decode runs on a dedicated channel on the NVDEC engine. */
+   pdev->base.dev_info.has_video = pdev->base.dev_info.cls_vdec != 0;
 
    // TODO: bounds check
    strcpy(pdev->base.dev_info.device_name, getNameParams.gpuNameString.ascii);
