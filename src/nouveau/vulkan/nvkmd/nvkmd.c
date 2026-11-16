@@ -174,6 +174,21 @@ nvkmd_dev_import_dma_buf(struct nvkmd_dev *dev,
 }
 
 VkResult MUST_CHECK
+nvkmd_dev_import_userptr(struct nvkmd_dev *dev,
+                         struct vk_object_base *log_obj,
+                         void *userptr, uint64_t size_B,
+                         enum nvkmd_mem_flags flags,
+                         struct nvkmd_mem **mem_out)
+{
+   VkResult result = dev->ops->import_userptr(dev, log_obj, userptr, size_B,
+                                              flags, mem_out);
+   if (result == VK_SUCCESS)
+      nvkmd_dev_add_mem(dev, *mem_out);
+
+   return result;
+}
+
+VkResult MUST_CHECK
 nvkmd_dev_alloc_va(struct nvkmd_dev *dev,
                    struct vk_object_base *log_obj,
                    enum nvkmd_va_flags flags, uint8_t pte_kind,

@@ -480,15 +480,12 @@ nvkmd_dev_lookup_mem_by_va(struct nvkmd_dev *dev,
 /* Wrap an existing userland range as a GPU-accessible memory object. The
  * caller retains ownership of the CPU memory; the returned nvkmd_mem keeps the
  * pages locked until freed. Only valid when pdev->kmd_info.has_userptr. */
-static inline VkResult MUST_CHECK
+VkResult MUST_CHECK
 nvkmd_dev_import_userptr(struct nvkmd_dev *dev,
                          struct vk_object_base *log_obj,
                          void *userptr, uint64_t size_B,
                          enum nvkmd_mem_flags flags,
-                         struct nvkmd_mem **mem_out)
-{
-   return dev->ops->import_userptr(dev, log_obj, userptr, size_B, flags, mem_out);
-}
+                         struct nvkmd_mem **mem_out);
 
 VkResult MUST_CHECK
 nvkmd_dev_alloc_va(struct nvkmd_dev *dev,
